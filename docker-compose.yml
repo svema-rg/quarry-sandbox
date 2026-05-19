@@ -2,6 +2,73 @@
 # Refer to `docker-compose.override.yaml.example’ for some sample configurations.
 
 services:
+  code_interpreter:
+    image: ghcr.io/usnavy13/librecodeinterpreter:main
+    container_name: code_interpreter
+    restart: unless-stopped
+    init: true
+    cap_add:
+      - SYS_ADMIN
+      - NET_ADMIN
+    privileged: true
+    env_file:
+      - ./.env.codeinterpreter
+    environment:
+      - REDIS_HOST=ci-redis
+      - S3_ENDPOINT=ci-garage:3900
+    volumes:
+      - sandbox-data:/var/lib/code-interpreter/sandboxes
+      - skill-deps:/opt/skill-deps
+      - ./ssl:/app/ssl:ro
+    tmpfs:
+      - /tmp:size=512m,mode=1777,noexec,nosuid,nodev
+      - /app/data:size=100m
+    depends_on:
+      ci-redis:
+        condition: service_healthy
+      ci-garage:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8000/health"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+
+  ci-redis:
+    image: redis:7-alpine
+    container_name: ci-redis
+    restart: unless-stopped
+    command: >
+      redis-server --appendonly yes --appendfsync everysec
+      --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - ci-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ci-garage:
+    image: dxflrs/garage:v2.3.0
+    container_name: ci-garage
+    restart: unless-stopped
+    command: /garage server --single-node --default-bucket
+    environment:
+      GARAGE_DEFAULT_ACCESS_KEY: GKminioadmin0000
+      GARAGE_DEFAULT_SECRET_KEY: minioadminsecret
+      GARAGE_DEFAULT_BUCKET: code-interpreter-files
+    volumes:
+      - ci-garage-data:/var/lib/garage
+      - ./garage.toml:/etc/garage.toml
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   api:
     container_name: LibreChat
     ports:
@@ -9,6 +76,7 @@ services:
     depends_on:
       - mongodb
       - rag_api
+      - code_interpreter
     image: ghcr.io/danny-avila/librechat-dev:latest
     restart: always
     user: "${UID}:${GID}"
@@ -27,6 +95,7 @@ services:
       - ./images:/app/client/public/images
       - ./uploads:/app/uploads
       - ./logs:/app/logs
+
   mongodb:
     container_name: chat-mongodb
     image: mongo:8.0.17
@@ -35,6 +104,7 @@ services:
     volumes:
       - ./data-node:/data/db
     command: mongod --noauth
+
   meilisearch:
     container_name: chat-meilisearch
     image: getmeili/meilisearch:v1.12.3
@@ -46,6 +116,7 @@ services:
       - MEILI_MASTER_KEY=${MEILI_MASTER_KEY}
     volumes:
       - ./meili_data_v1.12:/meili_data
+
   vectordb:
     container_name: vectordb
     image: pgvector/pgvector:0.8.0-pg15-trixie
@@ -56,6 +127,7 @@ services:
     restart: always
     volumes:
       - pgdata2:/var/lib/postgresql/data
+
   rag_api:
     container_name: rag_api
     image: ghcr.io/danny-avila/librechat-rag-api-dev-lite:latest
@@ -70,3 +142,7 @@ services:
 
 volumes:
   pgdata2:
+  sandbox-data:
+  skill-deps:
+  ci-redis-data:
+  ci-garage-data:
